@@ -1,0 +1,29 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+temp*
+
+node_modules
+*.local
+
+# 构建产物与开发临时产物（统一存放于 build/：dist-web 为 Web 产物，dist-nw 为各平台打包结果，temp 为 NW.js 开发清单）
+build
+
+# 用户 ROM 目录：不纳入仓库、不随包分发（ROM 由用户自行提供并负责版权合规）
+roms/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

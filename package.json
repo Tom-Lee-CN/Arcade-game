@@ -1,0 +1,28 @@
+{
+  "name": "arcadewn",
+  "version": "0.1.0",
+  "description": "ArcadeNW —— 基于 NW.js + EmulatorJS 的 Windows 桌面街机模拟器前端",
+  "author": "",
+  "license": "",
+  "scripts": {
+    "dev": "vite --config config/project/vite.dev.mjs",
+    "build": "vite build --config config/project/vite.prod.mjs",
+    "type-check": "tsc --noEmit",
+    "dev:nw": "node config/tools/nwjs/nwjs-run.mjs",
+    "build:win": "node config/tools/nwjs/nwjs-build.mjs win",
+    "build:win32": "node config/tools/nwjs/nwjs-build.mjs win32"
+  },
+  "dependencies": {
+    "pinia": "4.1.1",
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@vitejs/plugin-vue": "6.1.2",
+    "nw": "0.112.0-sdk",
+    "nw-builder": "4.28.0",
+    "terser": "5.51.4",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  }
+}

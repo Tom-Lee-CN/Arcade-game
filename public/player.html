@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <title>ArcadeNW 播放器</title>
+    <style>
+        /* 深色底色与 SPA 一致，避免加载时闪烁 */
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #0d0d0d;
+            color: #e8e8e8;
+            font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+        }
+        #game {
+            width: 100%;
+            height: 100%;
+        }
+        #game canvas {
+            /* 像素画整数化缩放：街机低分辨率画面放大时保持锐利 */
+            image-rendering: pixelated;
+        }
+        #arcade-error {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 99999;
+            padding: 32px;
+            background: rgba(13, 13, 13, 0.94);
+            color: #ff8a80;
+            font-size: 14px;
+            line-height: 1.8;
+            white-space: pre-wrap;
+            word-break: break-all;
+            /* 错误提示保留可选中，便于用户复制反馈 */
+            user-select: text;
+            -webkit-user-select: text;
+        }
+        #arcade-error.is-visible {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div id="game"></div>
+    <div id="arcade-error" role="alert"></div>
+    <script>
+        // 独立播放页（iframe 内运行，非 Vue）：读取 query → 配置 EJS_* 全局变量 → 加载 EmulatorJS
+        (function () {
+            'use strict';
+
+            var errorEl = document.getElementById('arcade-error');
+            var emulatorReady = false;
+
+            // 游戏化交互：禁用浏览器右键菜单、拖拽与文本选中（EmulatorJS 自有菜单为 DOM 实现，不受影响）
+            document.addEventListener('contextmenu', function (event) {
+                event.preventDefault();
+            });
+            document.addEventListener('dragstart', function (event) {
+                event.preventDefault();
+            });
+            document.addEventListener('selectstart', function (event) {
+                // 错误提示文本保留可选中，便于用户复制反馈
+                if (event.target && errorEl.contains(event.target)) return;
+                event.preventDefault();
+            });
+
+            // 错误展示：加载失败时显示简短错误文本，供用户截图反馈
+            function showError(message) {
+                if (emulatorReady) return;
+                showFatalError(message);
+            }
+
+            // 运行阶段也必须展示的错误（如 BIOS 下载/写入失败）
+            function showFatalError(message) {
+                errorEl.textContent = '无法启动模拟器：' + message;
+                errorEl.className = 'is-visible';
+            }
+
+            function hideError() {
+                errorEl.className = '';
+                errorEl.textContent = '';
+            }
+
+            window.addEventListener('error', function (event) {
+                showError(event.message || '资源加载出现未知错误');
+            });
+
+            try {
+                var params = new URLSearchParams(window.location.search);
+                var rom = params.get('rom') || '';
+                var core = params.get('core') || '';
+                var port = params.get('port') || '';
+                var name = params.get('name') || rom;
+
+                // 输入校验：白名单文件名字符（扩展名大小写不敏感）、核心名与合法端口
+                if (!/^[A-Za-z0-9._-]+\.zip$/i.test(rom)) {
+                    throw new Error('ROM 文件名参数无效');
+                }
+                if (!/^[a-z0-9_]+$/.test(core)) {
+                    throw new Error('核心参数无效');
+                }
+                if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+                    throw new Error('本地服务端口参数无效');
+                }
+
+                // BIOS 参数（逗号分隔，全部注入）：仅接受白名单文件名，缺失或非法则忽略，不阻断启动
+                var biosNames = [];
+                var biosCandidates = (params.get('bios') || '').split(',');
+                for (var i = 0; i < biosCandidates.length; i++) {
+                    var candidate = biosCandidates[i];
+                    if (/^[A-Za-z0-9._-]+\.zip$/i.test(candidate) && biosNames.indexOf(candidate) === -1) {
+                        biosNames.push(candidate);
+                    }
+                }
+                // 开发模式调试开关（由 SPA 在 dev 下传入）：开启后核心日志输出到控制台
+                var debugMode = params.get('debug') === '1';
+
+                var origin = 'http://127.0.0.1:' + port;
+
+                // EmulatorJS 嵌入全局变量（官方文档约定）
+                window.EJS_player = '#game';
+                window.EJS_core = core;
+                window.EJS_gameUrl = origin + '/roms/' + encodeURIComponent(rom);
+                window.EJS_pathtodata = origin + '/emulatorjs/data/';
+                window.EJS_gameName = name;
+                window.EJS_backgroundColor = '#0d0d0d';
+                // 关闭自动本地化：zh-CN 词条不完整会刷屏控制台日志，MVP 保持 EmulatorJS 默认英文界面
+                window.EJS_disableAutoLang = false;
+                // 点击游戏名后直接载入游戏（跳过 EmulatorJS 的 Start Game 按钮）
+                window.EJS_startOnLoaded = true;
+
+                // BIOS 注入：多文件，各自 fetch 完成且文件系统挂载后写入（处理任意完成顺序）
+                var biosFS = null;
+                var biosDataMap = {};
+                function tryWriteBios(name) {
+                    if (!biosFS || !biosDataMap[name]) return;
+                    try {
+                        // 写入模拟器根目录（如 /neogeo.zip），供街机核心读取 BIOS
+                        biosFS.writeFile('/' + name, biosDataMap[name]);
+                    } catch (err) {
+                        showFatalError('写入 BIOS 文件失败（' + name + '）：' + (err && err.message ? err.message : String(err)));
+                    }
+                }
+                for (var b = 0; b < biosNames.length; b++) {
+                    (function (name) {
+                        var biosUrl = origin + '/roms/' + encodeURIComponent(name);
+                        fetch(biosUrl).then(function (res) {
+                            if (!res.ok) throw new Error('HTTP ' + res.status);
+                            return res.arrayBuffer();
+                        }).then(function (buffer) {
+                            biosDataMap[name] = new Uint8Array(buffer);
+                            tryWriteBios(name);
+                        }).catch(function (err) {
+                            showFatalError('加载 BIOS 文件失败（' + name + '）：' + (err && err.message ? err.message : String(err)));
+                        });
+                    })(biosNames[b]);
+                }
+
+                // 模拟器就绪后收起错误层，并注册 BIOS 注入（saveDatabaseLoaded 早于 ROM/BIOS 下载与核心启动）
+                window.EJS_ready = function () {
+                    emulatorReady = true;
+                    hideError();
+                    var emulator = window.EJS_emulator;
+                    if (!emulator) return;
+                    // 开发模式：开启模拟器 debug（核心 verbose 日志输出到控制台，不改变加载脚本）
+                    if (debugMode) emulator.debug = true;
+                    if (biosNames.length === 0 || typeof emulator.on !== 'function') return;
+                    emulator.on('saveDatabaseLoaded', function (FS) {
+                        if (!FS) return;
+                        biosFS = FS;
+                        for (var j = 0; j < biosNames.length; j++) tryWriteBios(biosNames[j]);
+                    });
+                };
+
+                var script = document.createElement('script');
+                script.src = origin + '/emulatorjs/data/loader.js';
+                script.onerror = function () {
+                    showError('加载 EmulatorJS 资源失败（请确认 emulatorjs/data/loader.js 存在）');
+                };
+                document.head.appendChild(script);
+            } catch (err) {
+                showError(err && err.message ? err.message : String(err));
+            }
+        })();
+    </script>
+</body>
+</html>
